@@ -1,55 +1,56 @@
-# BoardFlow AI — Automated Annotation System
+<div align="center">
 
-> **Physics Wallah Internship — Screening Assignment (2026–27)**  
-> An end-to-end AI & Computer Vision system that transforms a static educational question image and teacher narration audio into a synchronized, animated whiteboard explanation video (`.mp4`).
+# BoardFlow AI
 
----
+### AI-Powered Automated Educational Video Annotation System
 
-## Key Capabilities
+[![Python](https://img.shields.io/badge/Python-3.12-3776AB?style=for-the-badge&logo=python&logoColor=white)](https://www.python.org/)
+[![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-009688?style=for-the-badge&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
+[![Next.js](https://img.shields.io/badge/Next.js-15-000000?style=for-the-badge&logo=nextdotjs&logoColor=white)](https://nextjs.org/)
+[![OpenCV](https://img.shields.io/badge/OpenCV-Computer%20Vision-5C3EE8?style=for-the-badge&logo=opencv&logoColor=white)](https://opencv.org/)
+[![FFmpeg](https://img.shields.io/badge/FFmpeg-H.264%20%2F%20AAC-007808?style=for-the-badge&logo=ffmpeg&logoColor=white)](https://ffmpeg.org/)
 
-- **Multi-Format Media Ingestion**: Accepts question images (`PNG`, `JPG`, `JPEG`) and teacher narration audio (`MP3`, `WAV`, `M4A`, `MPEG`) with strict validation.
-- **Word-Level Speech Transcription**: Uses `faster-whisper` (with FFmpeg 16kHz mono decoding and VAD filtering) to extract sentence and word timestamps.
-- **Intelligent Layout & Collision Management**:
-  - Automatically detects light vs. dark board polarity and selects high-contrast ink colors.
-  - Protects existing question text and diagrams while ignoring faint background watermarks.
-  - Computes pixel-exact bounding boxes (Pillow/OpenCV) and prevents annotation overlaps via downward/column reflow.
-  - **Automatic Whiteboard Expansion**: Tightly cropped question screenshots with no empty space are automatically placed at the top of a clean 16:9 solution whiteboard.
-- **Structured Mathematical Planning**: Converts spoken math (`"x 2 minus x 1 whole square"`, `"under root"`, `"square centimeters"`, etc.) into organized `Given`, `Formula`, `Calculation`, and `Final Answer` steps (supports optional OpenAI LLM or deterministic offline NLP fallback).
-- **6-Layer Progressive Rendering**:
-  1. Original background image
-  2. Transparent yellow marker highlights (underneath ink)
-  3. Drawings, arrows, lines, and diagrams
-  4. Progressive handwriting with active pen-tip cursor
-  5. Step labels and emphasis circles
-  6. Optional debug bounding-box & timestamp overlay
-- **Production Lifecycle & Recovery**: Tracks `CREATED → PROCESSING → COMPLETED / FAILED`, supports safe cancellation (`POST /api/projects/{id}/cancel`), retry recovery (`POST /api/projects/{id}/retry`), post-render MP4 validation (H.264 + AAC), and HTTP Range streaming (`206 Partial Content`).
-- **Modern Dark Dashboard (Next.js)**: Includes **Dashboard**, **Create New Video**, **Annotation Editor** (interactive canvas + timeline scrubber), and **Video Preview & Download**.
+Converts a **static question image** and **teacher narration audio** into a synchronized, animated whiteboard explanation **MP4** — complete with progressive handwriting, highlights, diagrams, and preserved narration.
+
+*Built for the Physics Wallah Internship Screening Assignment (2026–27).*
+
+</div>
 
 ---
 
-## Architecture & Pipeline
+## Visual Output Previews
 
-```text
-Background Image (PNG/JPG/JPEG) + Teacher Narration (MP3/WAV/M4A/MPEG)
-   │
-   ▼  POST /api/upload
-[Validation & Storage] ──► Decodes image dimensions & audio duration
-   │
-   ▼  POST /api/transcribe
-[Transcription Service] ──► FFmpeg 16kHz mono + faster-whisper (word_timestamps=True)
-   │
-   ▼  POST /api/generate-annotations
-[AI Planner + Layout Manager + Scheduler]
-   │  • Protects question/diagram regions & avoids faint watermarks
-   │  • Expands tightly cropped images into a 16:9 solution board
-   │  • Reflows bounding boxes across columns (zero overlaps)
-   │  • Schedules sequential writing durations synced to speech
-   ▼  POST /api/render-video
-[6-Layer Compositor + FFmpeg] ──► Progressive pen strokes + original narration (H.264/AAC MP4)
-   │
-   ▼  PyAV Post-Render Validation
-[Verified MP4] ──► Streamed via HTTP Range (GET /api/video/{project_id})
+| Geometry (Protected Diagram) | Coordinate Distance (2-Column) | Cropped MCQ (Auto-Expanded 16:9) |
+| :---: | :---: | :---: |
+| ![Geometry Output](sample_data/triangle_fixed_frame.png) | ![Distance Output](sample_data/distance_frames/frame_final.png) | ![Sphere Output](sample_data/sphere_fixed_frame.png) |
+
+---
+
+## System Architecture
+
+```mermaid
+flowchart LR
+    A["Question Image<br/>(PNG / JPG)"] --> B["FastAPI Upload<br/>& Validation"]
+    C["Teacher Narration<br/>(MP3 / WAV / M4A)"] --> B
+    B --> D["Whisper Transcription<br/>(Word Timestamps)"]
+    D --> E["AI Planner &<br/>Layout Manager"]
+    E --> F["Annotation Scheduler<br/>(Sequential Sync)"]
+    F --> G["6-Layer Compositor<br/>& FFmpeg Renderer"]
+    G --> H["Synchronized 1080p/720p<br/>MP4 Output"]
 ```
+
+### How It Works
+1. **Speech & Word-Level Sync**: `faster-whisper` (with FFmpeg 16kHz mono decoding and VAD filtering) extracts sentence and word timestamps.
+2. **Watermark-Aware Layout Analysis**: `layout_manager.py` detects light/dark board polarity, protects existing question text and diagrams, ignores faint background watermarks, and prevents bounding-box collisions.
+3. **Automatic Whiteboard Expansion**: Tightly cropped question images (e.g. `866×170`) are automatically top-aligned on a clean 16:9 solution board so annotations never cover options or text.
+4. **6-Layer Progressive Rendering**:
+   - **Layer 1**: Original background image
+   - **Layer 2**: Transparent yellow highlights (underneath ink)
+   - **Layer 3**: Geometric drawings, arrows, lines & diagrams
+   - **Layer 4**: Progressive handwriting with active pen-tip cursor
+   - **Layer 5**: Step labels & emphasis circles
+   - **Layer 6**: Optional debug bounding-box & timestamp overlay
+5. **Production Lifecycle & Dashboard**: Full-stack Next.js dashboard with **Create New Video**, interactive **Annotation Editor**, **Video Preview & MP4 Download**, **Retry** recovery, safe **Cancel & Delete**, and HTTP `206` Range streaming.
 
 ---
 
@@ -58,64 +59,22 @@ Background Image (PNG/JPG/JPEG) + Teacher Narration (MP3/WAV/M4A/MPEG)
 | Layer | Technologies |
 | :--- | :--- |
 | **Backend** | Python 3.12, FastAPI, Pydantic v2, Uvicorn |
-| **AI & Speech** | `faster-whisper`, PyAV, OpenAI API (optional) |
-| **CV & Animation** | OpenCV, Pillow, NumPy, Matplotlib, FFmpeg (`imageio-ffmpeg`) |
+| **AI & Speech** | `faster-whisper`, PyAV, OpenAI API *(optional LLM planner)* |
+| **CV & Video** | OpenCV, Pillow, NumPy, Matplotlib, FFmpeg (`imageio-ffmpeg`) |
 | **Frontend** | Next.js 15, React 19, TypeScript, Tailwind CSS v4, Lucide React |
-| **Testing** | Pytest, FastAPI `TestClient` |
+| **Testing** | Pytest, FastAPI `TestClient` *(isolated temp storage)* |
 
 ---
 
-## Project Structure
+## Quick Start
 
-```text
-automated-annotation-system/
-├── backend/
-│   ├── app/
-│   │   ├── main.py                        # FastAPI entry point & CORS
-│   │   ├── config.py                      # Environment & path settings
-│   │   ├── models/schemas.py              # Pydantic models & status normalization
-│   │   ├── routes/api.py                  # REST API endpoints & lifecycle management
-│   │   ├── services/
-│   │   │   ├── transcription.py           # FFmpeg decode + faster-whisper transcription
-│   │   │   ├── ai_planner.py              # Spoken math NLP / LLM annotation planner
-│   │   │   ├── layout_manager.py          # Protection zones, collision detection & reflow
-│   │   │   ├── annotation_scheduler.py    # Deterministic timestamp scheduling
-│   │   │   ├── synchronization.py         # Plan synchronization entry point
-│   │   │   ├── handwriting.py             # Progressive ink reveal & mathtext rendering
-│   │   │   ├── annotation_engine.py       # 6-layer frame compositor & debug overlay
-│   │   │   └── video_renderer.py          # FFmpeg H.264/AAC renderer & PyAV validator
-│   │   └── utils/
-│   │       ├── storage.py                 # Atomic JSON project store
-│   │       └── render_registry.py         # Active render lock & cancellation registry
-│   ├── tests/                             # Isolated E2E, layout, recovery & delete tests
-│   └── requirements.txt
-├── frontend/
-│   ├── app/
-│   │   ├── page.tsx                       # Dashboard (stats, My/All projects, Retry, Delete)
-│   │   ├── create/page.tsx                # Create New Video (upload, preview, pipeline)
-│   │   └── projects/[id]/
-│   │       ├── editor/page.tsx            # Interactive Annotation Editor + timeline
-│   │       └── preview/page.tsx           # Video Preview, metrics & MP4 download
-│   ├── components/Sidebar.tsx             # Responsive desktop/mobile navigation
-│   └── services/
-│       ├── api.ts                         # Typed backend API client
-│       └── projectStore.ts                # Request deduplication & smart polling hooks
-├── sample_data/                           # Math, Physics, Diagram, Distance & Sphere samples
-├── .env.example
-└── README.md
-```
-
----
-
-## Setup & Execution
-
-### 1. Environment Configuration (Optional)
+### 1. Environment (Optional)
 ```bash
 cp .env.example .env
-# Optionally add OPENAI_API_KEY in .env for LLM-assisted planning (works offline without it)
+# Optional: set OPENAI_API_KEY in .env for LLM-assisted planning (works offline without it)
 ```
 
-### 2. Start Backend (FastAPI — Port 8000)
+### 2. Run Backend (Port `8000`)
 ```bash
 cd backend
 uv venv .venv --python python3.12
@@ -123,49 +82,82 @@ uv pip install --python .venv/bin/python -r requirements.txt
 .venv/bin/uvicorn app.main:app --reload --port 8000
 ```
 
-### 3. Start Frontend (Next.js — Port 3000)
+### 3. Run Frontend (Port `3000`)
 ```bash
 cd frontend
 npm install
 npm run dev
 ```
 
-Open **http://localhost:3000** in your browser.
+Open **[http://localhost:3000](http://localhost:3000)** in your browser.
 
 ---
 
 ## Running Tests
-
-All tests run in isolated temporary storage (`conftest.py`) without modifying production data:
 
 ```bash
 cd backend
 .venv/bin/python -m pytest -v
 ```
 
-Test suites cover:
-- **End-to-End Subject Pipelines**: Mathematics, Physics (light board), and Geometry Diagram.
-- **Layout & Collision Management**: Zero bounding-box overlaps, triangle diagram preservation, and responsive scaling (`1280×720`, `1920×1080`, `1080×1920`).
-- **Recovery & Validation**: Valid `1280×720` H.264/AAC MP4 validation, explicit failure on empty (`0`) annotations, invalid audio rejection, and `POST /retry` recovery.
-- **Deletion & Cancellation**: Safe file/record cleanup, multi-project isolation, `409 Conflict` on active renders, and `POST /cancel` before deletion.
+<details>
+<summary><strong>Project Structure & API Endpoints</strong> (click to expand)</summary>
 
----
+### Project Structure
+```text
+automated-annotation-system/
+├── backend/
+│   ├── app/
+│   │   ├── main.py                        # FastAPI entry point & CORS
+│   │   ├── config.py                      # Settings & storage paths
+│   │   ├── models/schemas.py              # Pydantic schemas & status lifecycle
+│   │   ├── routes/api.py                  # REST endpoints & validation
+│   │   ├── services/
+│   │   │   ├── transcription.py           # FFmpeg decode + faster-whisper
+│   │   │   ├── ai_planner.py              # Math NLP / LLM annotation planner
+│   │   │   ├── layout_manager.py          # Protection zones & collision reflow
+│   │   │   ├── annotation_scheduler.py    # Sequential timestamp scheduler
+│   │   │   ├── synchronization.py         # Plan synchronization wrapper
+│   │   │   ├── handwriting.py             # Progressive ink reveal & mathtext
+│   │   │   ├── annotation_engine.py       # 6-layer compositor & debug overlay
+│   │   │   └── video_renderer.py          # FFmpeg MP4 renderer & PyAV validator
+│   │   └── utils/
+│   │       ├── storage.py                 # Atomic JSON project store
+│   │       └── render_registry.py         # Active render lock & cancellation
+│   ├── tests/                             # E2E, layout, recovery & delete tests
+│   └── requirements.txt
+├── frontend/
+│   ├── app/
+│   │   ├── page.tsx                       # Dashboard (stats, Retry, Delete)
+│   │   ├── create/page.tsx                # Upload & live pipeline progress
+│   │   └── projects/[id]/
+│   │       ├── editor/page.tsx            # Interactive canvas & timeline editor
+│   │       └── preview/page.tsx           # Video player & MP4 download
+│   ├── components/Sidebar.tsx             # Responsive desktop/mobile sidebar
+│   └── services/
+│       ├── api.ts                         # Typed API client
+│       └── projectStore.ts                # Request deduplication & polling
+├── sample_data/                           # Sample questions, audio & rendered frames
+└── README.md
+```
 
-## API Reference
+### API Reference
 
 | Method | Endpoint | Description |
 | :--- | :--- | :--- |
-| `GET` | `/api/health` | Service health & Whisper/LLM configuration status |
-| `POST` | `/api/upload` | Upload background image & narration audio |
-| `POST` | `/api/transcribe` | Transcribe narration audio with word timestamps |
-| `POST` | `/api/generate-annotations` | Generate collision-free, synchronized annotation plan |
-| `PUT` | `/api/projects/{project_id}/annotations` | Save edited annotations from the Annotation Editor |
-| `POST` | `/api/render-video` | Render & validate MP4 video with original audio |
-| `POST` | `/api/projects/{project_id}/retry` | Retry a failed project preserving `project_id` |
-| `POST` | `/api/projects/{project_id}/cancel` | Safely cancel an active render job |
-| `GET` | `/api/projects` | List all projects (reconciles stale locks) |
-| `GET` | `/api/projects/{project_id}` | Fetch project metadata, transcript & plan |
+| `GET` | `/api/health` | Service health & model configuration |
+| `POST` | `/api/upload` | Upload question image & narration audio |
+| `POST` | `/api/transcribe` | Transcribe narration with word timestamps |
+| `POST` | `/api/generate-annotations` | Generate collision-free annotation plan |
+| `PUT` | `/api/projects/{project_id}/annotations` | Save edited annotations from Editor |
+| `POST` | `/api/render-video` | Render & validate H.264/AAC MP4 |
+| `POST` | `/api/projects/{project_id}/retry` | Retry a failed project |
+| `POST` | `/api/projects/{project_id}/cancel` | Safely cancel an active render |
+| `GET` | `/api/projects` | List all projects |
+| `GET` | `/api/projects/{project_id}` | Get project details & transcript |
 | `GET` | `/api/projects/{project_id}/image` | Serve cached background image |
 | `GET` | `/api/projects/{project_id}/audio` | Serve cached narration audio |
-| `GET` | `/api/video/{project_id}` | Stream (`206` Range) or download (`?download=true`) MP4 |
-| `DELETE` | `/api/projects/{project_id}` | Safely delete project & all associated files |
+| `GET` | `/api/video/{project_id}` | Stream (`206` Range) or download MP4 |
+| `DELETE` | `/api/projects/{project_id}` | Delete project & associated files |
+
+</details>
