@@ -9,10 +9,11 @@
 [![Next.js](https://img.shields.io/badge/Next.js-15-000000?style=for-the-badge&logo=nextdotjs&logoColor=white)](https://nextjs.org/)
 [![OpenCV](https://img.shields.io/badge/OpenCV-Computer%20Vision-5C3EE8?style=for-the-badge&logo=opencv&logoColor=white)](https://opencv.org/)
 [![FFmpeg](https://img.shields.io/badge/FFmpeg-H.264%20%2F%20AAC-007808?style=for-the-badge&logo=ffmpeg&logoColor=white)](https://ffmpeg.org/)
+[![Demo Video](https://img.shields.io/badge/Watch%20Demo-Google%20Drive-4285F4?style=for-the-badge&logo=googledrive&logoColor=white)](https://drive.google.com/file/d/1jUGv6FftKTXjJcW8VidImM1G6TgYHB5B/view?usp=drive_link)
 
 Converts a **static question image** and **teacher narration audio** into a synchronized, animated whiteboard explanation **MP4** — complete with progressive handwriting, highlights, diagrams, and preserved narration.
 
-*Built for the Physics Wallah Internship Screening Assignment (2026–27).*
+*Built for the Physics Wallah Internship Screening Assignment (2026–27) • [Watch Full System Demo](https://drive.google.com/file/d/1jUGv6FftKTXjJcW8VidImM1G6TgYHB5B/view?usp=drive_link)*
 
 </div>
 
