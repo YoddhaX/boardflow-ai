@@ -228,8 +228,8 @@ def _extract_concise_board_lines(seg: TranscriptSegment, state: dict) -> list[di
             combined = "d = √(" + " + ".join(pending[:2]) + ")"
             state["combined_sub_shown"] = True
             items.append({"kind": "handwriting", "content": combined, "highlight": False, "col": 1})
-        elif len(pending) == 1:
-            items.append({"kind": "handwriting", "content": f"{pending[0]} ...", "highlight": False, "col": 1})
+        # Defer single partial term until the second term completes the full substitution;
+        # never emit a truncated "..." placeholder.
         return items
 
     # Intermediate simplification: sum of squares (e.g., "3² + 4²") and sum under root (e.g., "√(9 + 16)")

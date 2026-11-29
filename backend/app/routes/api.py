@@ -129,6 +129,14 @@ def _validate_annotation_plan(plan: AnnotationPlan, audio_duration: float) -> No
             raise ValueError(f"Annotation {ann.id} start_time {ann.start_time}s exceeds audio duration {audio_duration}s")
         if ann.position.x < 0 or ann.position.y < 0 or ann.position.x >= plan.image_width or ann.position.y >= plan.image_height:
             raise ValueError(f"Annotation {ann.id} coordinates ({ann.position.x}, {ann.position.y}) out of bounds")
+        if ann.type.value in {"handwriting", "text"}:
+            txt = ann.content.strip()
+            if not txt:
+                raise ValueError(f"Annotation {ann.id} has empty text content.")
+            if (txt.endswith("...") or txt.endswith("…")) and not re.search(r",\s*(?:\.\.\.|…)$", txt):
+                raise ValueError(f"Annotation {ann.id} contains truncated placeholder ellipsis: '{txt}'")
+            if txt.count("(") != txt.count(")"):
+                raise ValueError(f"Annotation {ann.id} has unbalanced parentheses: '{txt}'")
 
 
 def _validate_input_files(project: ProjectMetadata) -> None:

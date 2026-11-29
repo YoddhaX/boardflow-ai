@@ -51,6 +51,7 @@ def test_distance_formula_preserves_all_six_intermediate_steps() -> None:
     assert "d = √25" in joined
     assert "d = 5 units" in joined
     assert "Option (C)" in joined
+    assert "..." not in joined and "…" not in joined
 
 
 def test_sphere_volume_steps() -> None:
