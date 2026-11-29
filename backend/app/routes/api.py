@@ -24,7 +24,7 @@ from app.models.schemas import (
     UpdateAnnotationsRequest,
 )
 from app.services.ai_planner import generate_annotation_plan
-from app.services.synchronization import synchronize_plan
+from app.services.synchronization import synchronize_plan, validate_synchronization
 from app.services.transcription import get_audio_duration, transcribe_audio
 from app.services.video_renderer import render_video_mp4
 from app.utils.render_registry import (
@@ -265,11 +265,15 @@ async def generate_annotations(req: GenerateAnnotationsRequest) -> ProjectMetada
         )
         synced_plan = synchronize_plan(raw_plan)
         _validate_annotation_plan(synced_plan, project.audio_duration)
+        sync_report = validate_synchronization(
+            synced_plan, project.transcript, project.audio_duration, settings.video_fps
+        )
         project.annotation_plan = synced_plan
         project.failed_stage = None
         project.error = None
         project.error_message = None
         project.processing_info["planning_sec"] = round(time.perf_counter() - t0, 2)
+        project.processing_info["sync_report"] = sync_report
         logger.info(
             "Planned annotations for project=%s | count=%d",
             project.project_id,

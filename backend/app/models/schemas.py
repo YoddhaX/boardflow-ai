@@ -35,6 +35,10 @@ class AnimationType(str, Enum):
 
 class AnnotationItem(BaseModel):
     id: str
+    step_number: Optional[int] = None
+    sequence_number: Optional[int] = None
+    depends_on: Optional[str] = None
+    speech_text: Optional[str] = None
     start_time: float = Field(..., ge=0.0)
     end_time: float = Field(..., gt=0.0)
     type: AnnotationType

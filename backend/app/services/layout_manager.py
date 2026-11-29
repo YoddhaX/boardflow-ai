@@ -369,14 +369,12 @@ def find_available_position(
     canvas_h: int,
     min_spacing: int = 10,
     preferred_col: int = 0,
+    col_min_y: Optional[dict[int, int]] = None,
 ) -> tuple[AnnotationItem, BBox]:
     """Find a collision-free position for `annotation` across safe zones.
 
-    Strategy:
-    1. Try preferred column in primary safe zone, scanning downward.
-    2. Move right (next column) if current column is full.
-    3. Try next safe zone.
-    4. Wrap text or scale font_size if needed so content never overlaps.
+    When `col_min_y` is provided, steps in a column never backfill above an
+    earlier step in that same column, preserving top-to-bottom mathematical order.
     """
     style = "text" if annotation.type == AnnotationType.text else "handwriting"
 
@@ -397,18 +395,23 @@ def find_available_position(
             bbox = measure_annotation_bbox(cand_ann)
             step_y = max(10, int(cur_font * 0.45))
 
-            cols = [zb.x + 12]
+            col_specs: list[tuple[int, int]] = [(0, zb.x + 12)]
             if zb.width > canvas_w * 0.55:
-                cols.append(zb.x + zb.width // 2 + 12)
-            if preferred_col == 1 and len(cols) > 1:
-                cols = [cols[1], cols[0]]
+                col_specs.append((1, zb.x + zb.width // 2 + 12))
+            if preferred_col == 1 and len(col_specs) > 1:
+                col_specs = [col_specs[1], col_specs[0]]
 
-            for cx in cols:
-                cy = zb.y + 6
+            for col_idx, cx in col_specs:
+                min_cy = zb.y + 6
+                if col_min_y is not None and col_idx in col_min_y:
+                    min_cy = max(min_cy, col_min_y[col_idx])
+                cy = min_cy
                 while cy + bbox.height <= zb.y2:
                     test_ann = cand_ann.model_copy(update={"position": Position(x=cx, y=cy)})
                     test_bbox = measure_annotation_bbox(test_ann)
                     if not check_collision(test_bbox, existing_bboxes, min_spacing, canvas_w, canvas_h):
+                        if col_min_y is not None:
+                            col_min_y[col_idx] = test_bbox.y2 + min_spacing
                         return test_ann, test_bbox
                     cy += step_y
 

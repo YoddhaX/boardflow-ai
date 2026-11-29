@@ -48,10 +48,11 @@ def analyze_board_canvas(image_path: str | Path) -> dict:
 
 
 _EQUATION_PATTERN = re.compile(
-    r"([A-Za-z0-9][A-Za-z0-9_+\-*/×÷^²³ ]*\s*=\s*[^\n,;]+)"
+    r"(?:^|\b(?:formula|therefore|thus|hence|given)\s+)?([A-Za-z0-9][A-Za-z0-9_+\-*/×÷^²³π() ]*\s*=\s*[^\n,;]+)",
+    re.IGNORECASE,
 )
 _NUMBER_ASSIGN_PATTERN = re.compile(
-    r"\b([a-zA-Z])\s*(?:equals|is equal to|is|=)\s*([-+]?\d+(?:\.\d+)?(?:\s*(?:cm²|cm|m/s²|m/s|m|kg|N|s|units))?)",
+    r"\b([a-zA-Z])\s*(?:equals|is equal to|is|=)\s*([-+]?\d+(?:\.\d+)?(?:\s*(?:cm²|cm³|cm|m/s²|m/s|m|kg|N|s|units))?)(?=\s*(?:$|[,;.]|\band\b|\bso\b))",
     re.IGNORECASE,
 )
 _COORD_PAIR_PATTERN = re.compile(
@@ -67,11 +68,64 @@ _STEP_CUE_PATTERN = re.compile(
 )
 
 
+def _find_speech_span_for_item(
+    seg: TranscriptSegment,
+    content: str,
+    kind: str,
+    min_cursor: float,
+) -> tuple[float, float]:
+    """Anchor an annotation to the exact spoken word timestamps inside `seg.words`."""
+    if not seg.words:
+        s = max(min_cursor, seg.start)
+        return round(s, 3), round(max(s + 0.6, seg.end), 3)
+
+    # Extract key numbers and alphanumeric tokens from the annotation content
+    nums = re.findall(r"\d+(?:\.\d+)?", content)
+    words_only = [
+        w.lower()
+        for w in re.findall(r"[A-Za-z]+", content)
+        if w.lower() not in {"given", "formula", "calculation", "final", "answer", "option", "therefore", "hence", "thus", "solution"}
+    ]
+    # Prefer numeric matches first (most precise in math/physics), then variable/keyword matches
+    targets = nums if nums else words_only
+    if kind == "label":
+        cue_tokens = [w.lower() for w in re.findall(r"[A-Za-z]+", content)]
+        targets = cue_tokens
+
+    matched_starts: list[float] = []
+    matched_ends: list[float] = []
+    for tw in seg.words:
+        if tw.start < min_cursor - 0.1:
+            continue
+        clean_w = re.sub(r"[^a-zA-Z0-9]", "", tw.word).lower()
+        if not clean_w:
+            continue
+        if clean_w in targets:
+            matched_starts.append(tw.start)
+            matched_ends.append(tw.end)
+            if len(matched_starts) >= max(1, min(2, len(targets))):
+                break
+
+    if matched_starts:
+        start = max(min_cursor, matched_starts[0])
+        end = max(start + 0.55, matched_ends[-1] + 0.45)
+        return round(start, 3), round(min(seg.end + 0.3, end), 3)
+
+    # Fallback: if label has no direct cue word, place at segment start or min_cursor
+    start = max(min_cursor, seg.start)
+    return round(start, 3), round(max(start + 0.6, min(seg.end, start + 1.4)), 3)
+_ROOT_NUM_PATTERN = re.compile(r"√(\d+)")
+_ROOT_SUM_PATTERN = re.compile(r"√\(\s*(\d+(?:²)?\s*[+\-]\s*\d+(?:²)?)\s*\)?")
+_SUM_SQUARES_PATTERN = re.compile(r"(\d+²\s*[+\-]\s*\d+²)")
+_PAREN_SUB_PATTERN = re.compile(r"(\(\d+\s*[-+]\s*\d+\)²)")
+
+
 def _normalize_spoken_math(text: str) -> str:
     """Convert spoken math & unit phrases into clean symbolic board notation."""
     cleaned = text.strip()
     replacements = [
         (r"\bsquare centimeters\b", "cm²"),
+        (r"\bcubic centimeters\b", "cm³"),
         (r"\bcentimeters\b", "cm"),
         (r"\bmeters per second squared\b", "m/s²"),
         (r"\bkilograms\b", "kg"),
@@ -85,15 +139,19 @@ def _normalize_spoken_math(text: str) -> str:
         (r"\bz\s*2\b", "z₂"),
         (r"\bz\s*1\b", "z₁"),
         (r"\bwhole square\b", ")²"),
+        (r"\bwhole cube\b", ")³"),
+        (r"\bsquared\b", "²"),
+        (r"\bsquare\b", "²"),
+        (r"\bcubed\b", "³"),
+        (r"\bcube\b", "³"),
         (r"\bunder root of\b", "√("),
         (r"\bunder root\b", "√"),
+        (r"\bsquare root of\b", "√("),
         (r"\bplus\b", "+"),
         (r"\bminus\b", "-"),
         (r"\btimes\b", "×"),
         (r"\bmultiplied by\b", "×"),
         (r"\bdivided by\b", "/"),
-        (r"\bsquared\b", "²"),
-        (r"\bcubed\b", "³"),
         (r"\bpi\b", "π"),
         (r"\btheta\b", "θ"),
         (r"\bdelta\b", "Δ"),
@@ -101,8 +159,13 @@ def _normalize_spoken_math(text: str) -> str:
     for pattern, repl in replacements:
         cleaned = re.sub(pattern, repl, cleaned, flags=re.IGNORECASE)
 
-    # Fix ")²" openings on expressions like "x₂ - x₁)², 4 - 1)²" -> "(x₂ - x₁)²"
-    cleaned = re.sub(r"([A-Za-z0-9₁₂]+\s*[-+]\s*[A-Za-z0-9₁₂]+)\)\²", r"(\1)²", cleaned)
+    # Remove spaces before superscripts / closing parens, and normalize √( spacing & *
+    cleaned = re.sub(r"\s*\*\s*", " × ", cleaned)
+    cleaned = re.sub(r"\s+([²³])", r"\1", cleaned)
+    cleaned = re.sub(r"\s+\)\s*([²³])", r")\1", cleaned)
+    cleaned = re.sub(r"√\(\s+", "√(", cleaned)
+    cleaned = re.sub(r"√\s+(\d+)", r"√\1", cleaned)
+    cleaned = re.sub(r"([A-Za-z0-9₁₂]+\s*[-+]\s*[A-Za-z0-9₁₂]+)\)\s*([²³])", r"(\1)\2", cleaned)
     return re.sub(r"\s+", " ", cleaned).strip()
 
 
@@ -127,14 +190,7 @@ def _extract_concise_board_lines(seg: TranscriptSegment, state: dict) -> list[di
             items.append({"kind": "handwriting", "content": f"{name} = ({x_val}, {y_val})", "highlight": False, "col": 0})
         return items
 
-    # 2. Skip pure MCQ option reading / greetings / conversational intros / sign-off
-    if "options are" in lower and not _OPTION_ANS_PATTERN.search(raw):
-        return []
-    if any(p in lower for p in ["hello students", "let's solve this question", "thank you"]):
-        if not _EQUATION_PATTERN.search(norm) and not _NUMBER_ASSIGN_PATTERN.search(raw):
-            return []
-
-    # 3. Option answer (e.g., "option number c will be the answer")
+    # 2. Option answer (check BEFORE filler filter so "c will be the answer. Thank you." is preserved)
     opt_m = _OPTION_ANS_PATTERN.search(raw)
     if opt_m:
         ans_letter = opt_m.group(1).upper()
@@ -142,40 +198,66 @@ def _extract_concise_board_lines(seg: TranscriptSegment, state: dict) -> list[di
         items.append({"kind": "handwriting", "content": f"Option ({ans_letter})", "highlight": True, "col": 1})
         return items
 
-    # 4. General formula detection (e.g. √((x₂ - x₁)² + (y₂ - y₁)²))
-    if "√" in norm and ("x₂" in norm or "y₂" in norm):
-        if "z₂" in norm:
-            # Skip optional 3D aside so 2D board stays clean
+    # 3. Skip pure MCQ option reading / greetings / conversational intros / sign-off
+    if "options are" in lower:
+        return []
+    if any(p in lower for p in ["hello students", "let's solve this question", "thank you"]):
+        if not _EQUATION_PATTERN.search(norm) and not _NUMBER_ASSIGN_PATTERN.search(raw):
             return []
-        if not state.get("formula_shown"):
-            items.append({"kind": "label", "content": "Formula:", "col": 0})
-            state["formula_shown"] = True
+
+    # 4. General symbolic formula (only when formula has NOT already been shown)
+    if "√" in norm and ("x₂" in norm or "y₂" in norm) and not _PAREN_SUB_PATTERN.search(norm):
+        if "z₂" in norm or state.get("formula_shown"):
+            return []
+        items.append({"kind": "label", "content": "Formula:", "col": 0})
+        state["formula_shown"] = True
         items.append({"kind": "handwriting", "content": "d = √((x2 - x1)² + (y2 - y1)²)", "highlight": True, "col": 0})
         return items
 
-    # 5. Substitution / intermediate square steps (e.g. "(4 - 1)² + (6 - 2)²" or "3² + 4²" or "9 + 16")
-    if "x₂" in lower or ("write as" in lower and ")²" in norm):
-        m_sub = re.search(r"(\(\d+\s*-\s*\d+\)²)", norm)
-        if m_sub:
-            if not state.get("sub_shown"):
-                items.append({"kind": "label", "content": "Calculation:", "col": 1})
-                state["sub_shown"] = True
-            items.append({"kind": "handwriting", "content": m_sub.group(1), "highlight": False, "col": 1})
-            return items
-
-    if "3² + 4²" in norm or "9 + 16" in norm or "√25" in norm:
+    # 5. Substitution & intermediate square/root calculation steps (general, non-hardcoded)
+    sub_matches = _PAREN_SUB_PATTERN.findall(norm)
+    if sub_matches:
         if not state.get("sub_shown"):
             items.append({"kind": "label", "content": "Calculation:", "col": 1})
             state["sub_shown"] = True
-        if "3² + 4²" in norm:
-            items.append({"kind": "handwriting", "content": "d = √(3² + 4²)", "highlight": False, "col": 1})
-        if "9 + 16" in norm:
-            items.append({"kind": "handwriting", "content": "d = √(9 + 16)", "highlight": False, "col": 1})
-        if "√25" in norm or "√ 25" in norm:
-            items.append({"kind": "handwriting", "content": "d = √25", "highlight": False, "col": 1})
+        pending = state.setdefault("sub_terms", [])
+        for term in sub_matches:
+            if term not in pending:
+                pending.append(term)
+        if len(pending) >= 2 and not state.get("combined_sub_shown"):
+            combined = "d = √(" + " + ".join(pending[:2]) + ")"
+            state["combined_sub_shown"] = True
+            items.append({"kind": "handwriting", "content": combined, "highlight": False, "col": 1})
+        elif len(pending) == 1:
+            items.append({"kind": "handwriting", "content": f"{pending[0]} ...", "highlight": False, "col": 1})
         return items
 
-    # 6. General step cues & equations (Math, Physics, Geometry)
+    # Intermediate simplification: sum of squares (e.g., "3² + 4²") and sum under root (e.g., "√(9 + 16)")
+    sq_m = _SUM_SQUARES_PATTERN.search(norm)
+    rs_matches = _ROOT_SUM_PATTERN.findall(norm)
+    rn_m = _ROOT_NUM_PATTERN.search(norm)
+    if sq_m or rs_matches or rn_m:
+        if not state.get("sub_shown"):
+            items.append({"kind": "label", "content": "Calculation:", "col": 1})
+            state["sub_shown"] = True
+        seen_calc: set[str] = set()
+        if sq_m:
+            expr = f"d = √({sq_m.group(1)})"
+            seen_calc.add(expr)
+            items.append({"kind": "handwriting", "content": expr, "highlight": False, "col": 1})
+        for rs_inner in rs_matches:
+            expr = f"d = √({rs_inner})"
+            if expr not in seen_calc:
+                seen_calc.add(expr)
+                items.append({"kind": "handwriting", "content": expr, "highlight": False, "col": 1})
+        if rn_m:
+            items.append({"kind": "handwriting", "content": f"d = √{rn_m.group(1)}", "highlight": False, "col": 1})
+        # Also extract any final assignment in the same segment (e.g. "d = 5 units")
+        for var, val in _NUMBER_ASSIGN_PATTERN.findall(norm):
+            items.append({"kind": "handwriting", "content": f"{var.strip()} = {val.strip()}", "highlight": True, "col": 1})
+        return items
+
+    # 6. General step cues & equations (Math, Physics, Geometry, Mensuration)
     step_match = _STEP_CUE_PATTERN.search(raw)
     if step_match:
         cue = step_match.group(1).title()
@@ -192,18 +274,19 @@ def _extract_concise_board_lines(seg: TranscriptSegment, state: dict) -> list[di
         if assigns:
             for var, val in assigns[:2]:
                 expr = f"{var.strip()} = {val.strip()}"
-                if expr.lower() not in seen_contents:
-                    seen_contents.add(expr.lower())
+                if expr not in seen_contents:
+                    seen_contents.add(expr)
                     target_col = 1 if state.get("sub_shown") else 0
                     items.append({"kind": "handwriting", "content": expr, "highlight": True, "col": target_col})
         elif eqs:
             for eq in eqs[:2]:
-                eq_clean = eq.strip(" .,;:")
+                eq_clean = re.sub(r"^(?:formula|therefore|thus|hence|given)\s+", "", eq.strip(" .,;:"), flags=re.IGNORECASE)
                 if eq_clean.lower().startswith("area "):
                     eq_clean = "Area" + eq_clean[4:]
-                if len(eq_clean) >= 3 and eq_clean.lower() not in seen_contents:
-                    seen_contents.add(eq_clean.lower())
-                    items.append({"kind": "handwriting", "content": eq_clean, "highlight": True, "col": 0})
+                if len(eq_clean) >= 3 and eq_clean not in seen_contents:
+                    seen_contents.add(eq_clean)
+                    target_col = 1 if state.get("sub_shown") else 0
+                    items.append({"kind": "handwriting", "content": eq_clean, "highlight": True, "col": target_col})
 
     if not items and len(norm.split()) <= 10:
         items.append({"kind": "handwriting", "content": norm, "highlight": False, "col": 0})
@@ -221,8 +304,9 @@ async def _try_llm_plan(
     primary = layout.safe_zones[0].to_bbox(layout.canvas_width, layout.canvas_height)
     system_prompt = (
         "You are an expert educational whiteboard choreographer. "
+        "Preserve EVERY intermediate mathematical step (given, formula, substitution, simplification, final answer). "
         "Output ONLY valid JSON matching:\n"
-        '{"annotations": [{"id": "a1", "start_time": 1.0, "end_time": 2.5, '
+        '{"annotations": [{"id": "a1", "step_number": 1, "start_time": 1.0, "end_time": 2.5, '
         '"type": "handwriting|highlight|circle|arrow|line|text", '
         '"content": "...", "position": {"x": 300, "y": 100}, '
         '"color": "#111827", "font_size": 24, "animation": "write|draw"}]}\n'
@@ -272,10 +356,10 @@ async def generate_annotation_plan(
     transcript: TranscriptResult,
     use_llm: bool = True,
 ) -> AnnotationPlan:
-    """Generate a collision-free, structured AnnotationPlan using layout_manager."""
+    """Generate a collision-free, step-complete AnnotationPlan using layout_manager."""
     layout = analyze_layout(image_path)
     w, h = layout.canvas_width, layout.canvas_height
-    font_size = max(20, min(34, int(h * 0.048)))
+    font_size = max(20, min(32, int(h * 0.044)))
 
     existing_bboxes: list[BBox] = [
         pz.to_bbox(w, h) for pz in layout.protection_zones
@@ -285,25 +369,31 @@ async def generate_annotation_plan(
         llm_plan = await _try_llm_plan(transcript, layout)
         if llm_plan is not None:
             resolved: list[AnnotationItem] = []
-            for ann in llm_plan.annotations:
+            for idx, ann in enumerate(llm_plan.annotations, start=1):
                 if ann.type == AnnotationType.highlight:
-                    resolved.append(ann)
+                    resolved.append(ann.model_copy(update={"step_number": ann.step_number or idx}))
                     continue
                 placed, bbox = find_available_position(
-                    ann, layout.safe_zones, existing_bboxes, w, h, min_spacing=10
+                    ann, layout.safe_zones, existing_bboxes, w, h, min_spacing=8
                 )
                 existing_bboxes.append(bbox)
-                resolved.append(placed)
+                resolved.append(placed.model_copy(update={"step_number": ann.step_number or idx}))
             return llm_plan.model_copy(update={"annotations": resolved})
 
     annotations: list[AnnotationItem] = []
     ann_idx = 1
+    step_num = 1
+    prev_step_id: Optional[str] = None
+    col_min_y: dict[int, int] = {}
     state: dict = {}
 
     if transcript.segments:
         first_start = max(0.2, transcript.segments[0].start)
         header_ann = AnnotationItem(
             id=f"ann_{ann_idx}",
+            step_number=step_num,
+            sequence_number=step_num,
+            depends_on=None,
             start_time=round(first_start, 2),
             end_time=round(first_start + 0.8, 2),
             type=AnnotationType.text,
@@ -314,22 +404,39 @@ async def generate_annotation_plan(
             animation=AnimationType.write,
         )
         placed_hdr, hdr_bbox = find_available_position(
-            header_ann, layout.safe_zones, existing_bboxes, w, h, min_spacing=10, preferred_col=0
+            header_ann, layout.safe_zones, existing_bboxes, w, h, min_spacing=8, preferred_col=0, col_min_y=col_min_y
         )
         existing_bboxes.append(hdr_bbox)
         annotations.append(placed_hdr)
+        prev_step_id = placed_hdr.id
         ann_idx += 1
+        step_num += 1
 
     for seg in transcript.segments:
         extracted = _extract_concise_board_lines(seg, state)
         if not extracted:
             continue
-        seg_dur = max(0.8, seg.end - seg.start)
-        slot_dur = seg_dur / max(1, len(extracted))
 
-        for i, item in enumerate(extracted):
-            t_start = seg.start + i * slot_dur
-            t_end = min(transcript.duration, t_start + max(0.75, slot_dur * 0.85))
+        # Pre-compute word-anchored timestamps for each item in this segment
+        seg_cursor = seg.start
+        anchored: list[tuple[dict, float, float]] = []
+        for item in extracted:
+            t_start, t_end = _find_speech_span_for_item(
+                seg, item["content"], item["kind"], seg_cursor
+            )
+            anchored.append((item, t_start, t_end))
+            seg_cursor = max(seg_cursor, t_start + 0.25)
+
+        # Pull any leading label (e.g. "Given:") close to its first child equation
+        for idx_a in range(len(anchored) - 1):
+            it, ts, te = anchored[idx_a]
+            next_it, next_ts, _ = anchored[idx_a + 1]
+            if it["kind"] == "label" and next_ts - ts > 1.2:
+                new_ts = max(seg.start, next_ts - 0.65)
+                anchored[idx_a] = (it, round(new_ts, 3), round(max(new_ts + 0.5, next_ts - 0.05), 3))
+
+        for item, t_start, t_end in anchored:
+            t_end = min(transcript.duration, max(t_start + 0.45, t_end))
             kind = item["kind"]
             content = item["content"]
             pref_col = int(item.get("col", 0))
@@ -337,6 +444,10 @@ async def generate_annotation_plan(
             if kind == "label":
                 lbl_ann = AnnotationItem(
                     id=f"ann_{ann_idx}",
+                    step_number=step_num,
+                    sequence_number=step_num,
+                    depends_on=prev_step_id,
+                    speech_text=seg.text.strip(),
                     start_time=round(t_start, 2),
                     end_time=round(t_end, 2),
                     type=AnnotationType.text,
@@ -347,17 +458,23 @@ async def generate_annotation_plan(
                     animation=AnimationType.write,
                 )
                 placed_lbl, lbl_bbox = find_available_position(
-                    lbl_ann, layout.safe_zones, existing_bboxes, w, h, min_spacing=10, preferred_col=pref_col
+                    lbl_ann, layout.safe_zones, existing_bboxes, w, h, min_spacing=8, preferred_col=pref_col, col_min_y=col_min_y
                 )
                 existing_bboxes.append(lbl_bbox)
                 annotations.append(placed_lbl)
+                prev_step_id = placed_lbl.id
                 ann_idx += 1
+                step_num += 1
 
             elif kind == "handwriting":
-                is_eq = "=" in content or any(op in content for op in ["+", "-", "×", "/", "²", "√"])
+                is_eq = "=" in content or any(op in content for op in ["+", "-", "×", "/", "²", "³", "√", "π"])
                 color = layout.formula_ink if is_eq else layout.primary_ink
                 hw_ann = AnnotationItem(
                     id=f"ann_{ann_idx}",
+                    step_number=step_num,
+                    sequence_number=step_num,
+                    depends_on=prev_step_id,
+                    speech_text=seg.text.strip(),
                     start_time=round(t_start, 2),
                     end_time=round(t_end, 2),
                     type=AnnotationType.handwriting,
@@ -368,18 +485,24 @@ async def generate_annotation_plan(
                     animation=AnimationType.write,
                 )
                 placed_hw, hw_bbox = find_available_position(
-                    hw_ann, layout.safe_zones, existing_bboxes, w, h, min_spacing=10, preferred_col=pref_col
+                    hw_ann, layout.safe_zones, existing_bboxes, w, h, min_spacing=8, preferred_col=pref_col, col_min_y=col_min_y
                 )
                 existing_bboxes.append(hw_bbox)
                 annotations.append(placed_hw)
+                prev_step_id = placed_hw.id
                 ann_idx += 1
+                step_num += 1
 
                 if item.get("highlight"):
-                    hl_start = min(transcript.duration - 0.1, t_end + 0.05)
-                    hl_end = min(transcript.duration, hl_start + 0.65)
+                    hl_start = min(transcript.duration - 0.1, t_end + 0.04)
+                    hl_end = min(transcript.duration, hl_start + 0.55)
                     annotations.append(
                         AnnotationItem(
                             id=f"ann_{ann_idx}",
+                            step_number=step_num - 1,
+                            sequence_number=step_num - 1,
+                            depends_on=placed_hw.id,
+                            speech_text=seg.text.strip(),
                             start_time=round(hl_start, 2),
                             end_time=round(hl_end, 2),
                             type=AnnotationType.highlight,

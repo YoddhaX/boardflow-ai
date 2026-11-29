@@ -18,11 +18,15 @@ Converts a **static question image** and **teacher narration audio** into a sync
 
 ---
 
-## Visual Output Previews
+## Visual Output Preview
 
-| Geometry (Protected Diagram) | Coordinate Distance (2-Column) | Cropped MCQ (Auto-Expanded 16:9) |
-| :---: | :---: | :---: |
-| ![Geometry Output](sample_data/triangle_fixed_frame.png) | ![Distance Output](sample_data/distance_frames/frame_final.png) | ![Sphere Output](sample_data/sphere_fixed_frame.png) |
+<div align="center">
+
+**Coordinate Distance — Step-by-Step Solution (1280×720)**
+
+![Coordinate Distance Output](sample_data/distance_frames/frame_final_ordered.png)
+
+</div>
 
 ---
 

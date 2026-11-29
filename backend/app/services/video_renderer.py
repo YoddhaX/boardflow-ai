@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import shutil
 import subprocess
 import threading
@@ -110,7 +111,7 @@ def render_video_mp4(
             render_plan = plan
 
     duration = max(1.0, float(plan.duration))
-    total_frames = max(1, int(round(duration * fps)))
+    total_frames = max(1, int(math.ceil(duration * fps)))
 
     ffmpeg_exe = shutil.which("ffmpeg") or imageio_ffmpeg.get_ffmpeg_exe()
     if not ffmpeg_exe or not Path(ffmpeg_exe).exists():
@@ -141,6 +142,8 @@ def render_video_mp4(
         "20",
         "-pix_fmt",
         "yuv420p",
+        "-af",
+        "aresample=async=1:first_pts=0",
         "-c:a",
         "aac",
         "-b:a",
